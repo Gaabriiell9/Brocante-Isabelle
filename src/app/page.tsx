@@ -230,6 +230,11 @@ export default function HomePage() {
         <Link href="/admin" className="hover:underline" style={{ color: 'var(--violet-light)' }}>
           Admin
         </Link>
+        <span className="mx-3" style={{ color: 'var(--border)' }}>·</span>
+        Réalisé par{' '}
+        <a href="https://gf-web.fr" target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: 'var(--violet-light)' }}>
+          gf-web.fr
+        </a>
       </footer>
     </main>
   )
