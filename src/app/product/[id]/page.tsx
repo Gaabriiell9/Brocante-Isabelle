@@ -67,7 +67,28 @@ export default function ProductPage() {
   const whatsappMsg = encodeURIComponent(
     `Bonjour ! Je suis intéressé(e) par "${product.title}" à ${product.price} € 😊`
   )
-  const whatsappUrl = `https://wa.me/${product.whatsapp_number.replace(/\D/g, '')}?text=${whatsappMsg}`
+  const whatsappPhone = (product.whatsapp_number ?? '').replace(/\D/g, '')
+  const whatsappUrl = `https://wa.me/${whatsappPhone}?text=${whatsappMsg}`
+  const whatsappAppUrl = `whatsapp://send?phone=${whatsappPhone}&text=${whatsappMsg}`
+
+  // Sur mobile, on ouvre directement l'application WhatsApp (whatsapp://).
+  // Le lien wa.me ouvert dans un nouvel onglet affiche souvent la page
+  // "Télécharger WhatsApp" au lieu de lancer l'app déjà installée.
+  const handleWhatsappClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    if (!isMobile) return // ordinateur : wa.me ouvre WhatsApp Web / Desktop
+    e.preventDefault()
+    const fallback = setTimeout(() => {
+      // Si l'app ne s'est pas ouverte (page toujours visible), on bascule sur wa.me
+      if (document.visibilityState === 'visible') window.location.href = whatsappUrl
+    }, 1500)
+    document.addEventListener(
+      'visibilitychange',
+      () => { if (document.visibilityState === 'hidden') clearTimeout(fallback) },
+      { once: true }
+    )
+    window.location.href = whatsappAppUrl
+  }
 
   return (
     <main className="min-h-screen" style={{ background: 'var(--bg)' }}>
@@ -201,6 +222,7 @@ export default function ProductPage() {
           {product.status === 'available' ? (
             <a
               href={whatsappUrl}
+              onClick={handleWhatsappClick}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center justify-center gap-2 w-full py-4 rounded-2xl font-medium text-white transition-all duration-200 hover:scale-[1.02] hover:shadow-lg"
