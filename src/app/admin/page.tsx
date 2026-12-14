@@ -37,13 +37,37 @@ async function uploadImage(file: File): Promise<string> {
       throw new Error(`« ${file.name} » est trop lourde et n'a pas pu être compressée. Essaie avec une photo au format JPEG.`)
     }
   }
-  const path = `products/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
+  // Le serveur (session admin vérifiée) fournit une URL d'upload signée à usage unique
+  const res = await fetch('/api/admin/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ext }),
+  })
+  const signed = await res.json()
+  if (!res.ok) throw new Error(signed.error ?? 'Upload refusé')
   const { error } = await supabase.storage
     .from('vide-dressing')
-    .upload(path, toUpload, { upsert: false, contentType: toUpload.type || undefined })
+    .uploadToSignedUrl(signed.path, signed.token, toUpload, { contentType: toUpload.type || undefined })
   if (error) throw error
-  const { data } = supabase.storage.from('vide-dressing').getPublicUrl(path)
-  return data.publicUrl
+  return signed.publicUrl as string
+}
+
+/* ─── Appels à l'API admin ─────────────────────── */
+async function adminFetch(url: string, method: string, body?: unknown) {
+  const res = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error ?? `Erreur ${res.status}`)
+  return data
+}
+
+// Supprime du Storage les photos envoyées pendant l'édition mais pas gardées
+function discardUploads(urls: string[]) {
+  if (!urls.length) return
+  adminFetch('/api/admin/upload', 'DELETE', { urls }).catch(() => {})
 }
 
 /* ─── Product Form ─────────────────────────────── */
@@ -80,6 +104,7 @@ export default function AdminPage() {
   const [saving, setSaving] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const newUploads = useRef<string[]>([])
 
   // Category form
   const [newCatName, setNewCatName] = useState('')
@@ -136,6 +161,12 @@ export default function AdminPage() {
   }
 
   /* ── Product CRUD ── */
+  function closeProdForm() {
+    discardUploads(newUploads.current)
+    newUploads.current = []
+    setShowProdForm(false)
+  }
+
   function openCreate() {
     setEditingProd(null)
     setForm(emptyForm)
@@ -160,6 +191,7 @@ export default function AdminPage() {
     setUploading(true)
     try {
       const urls = await Promise.all(files.map(uploadImage))
+      newUploads.current.push(...urls)
       setImages((prev) => [...prev, ...urls])
     } catch (err) {
       alert('Erreur upload : ' + (err as Error).message)
@@ -181,11 +213,19 @@ export default function AdminPage() {
       images,
       whatsapp_number: form.whatsapp_number.trim() || '+594694264093',
     }
-    if (editingProd) {
-      await supabase.from('products').update(payload).eq('id', editingProd.id)
-    } else {
-      await supabase.from('products').insert(payload)
+    try {
+      if (editingProd) {
+        await adminFetch(`/api/admin/products/${editingProd.id}`, 'PATCH', payload)
+      } else {
+        await adminFetch('/api/admin/products', 'POST', payload)
+      }
+    } catch (err) {
+      alert('Erreur enregistrement : ' + (err as Error).message)
+      setSaving(false)
+      return
     }
+    discardUploads(newUploads.current.filter((u) => !images.includes(u)))
+    newUploads.current = []
     setShowProdForm(false)
     await loadAll()
     setSaving(false)
@@ -194,8 +234,12 @@ export default function AdminPage() {
   async function deleteProd(id: string) {
     if (!confirm('Supprimer cet article ?')) return
     setDeletingId(id)
-    await supabase.from('products').delete().eq('id', id)
-    setProducts((prev) => prev.filter((p) => p.id !== id))
+    try {
+      await adminFetch(`/api/admin/products/${id}`, 'DELETE')
+      setProducts((prev) => prev.filter((p) => p.id !== id))
+    } catch (err) {
+      alert('Erreur suppression : ' + (err as Error).message)
+    }
     setDeletingId(null)
   }
 
@@ -204,9 +248,11 @@ export default function AdminPage() {
     e.preventDefault()
     if (!newCatName.trim()) return
     setSavingCat(true)
-    const slug = newCatName.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')
-    const { error } = await supabase.from('categories').insert({ name: newCatName.trim(), slug })
-    if (error) console.error(error)
+    try {
+      await adminFetch('/api/admin/categories', 'POST', { name: newCatName.trim() })
+    } catch (err) {
+      alert('Erreur : ' + (err as Error).message)
+    }
     setNewCatName('')
     await loadAll()
     setSavingCat(false)
@@ -215,18 +261,14 @@ export default function AdminPage() {
   async function deleteCat(id: string) {
     if (!confirm('Supprimer cette catégorie ?')) return
     setDeletingCatId(id)
-    const { count } = await supabase
-      .from('products')
-      .select('*', { count: 'exact', head: true })
-      .eq('category_id', id)
-    if (count && count > 0) {
-      setDeleteCatError(`Impossible — ${count} article(s) utilisent cette catégorie. Retire-les d'abord.`)
+    try {
+      await adminFetch(`/api/admin/categories/${id}`, 'DELETE')
+    } catch (err) {
+      setDeleteCatError((err as Error).message)
       setDeletingCatId(null)
       setTimeout(() => setDeleteCatError(''), 4000)
       return
     }
-    const { error } = await supabase.from('categories').delete().eq('id', id)
-    if (error) console.error(error)
     await loadAll()
     setDeletingCatId(null)
   }
@@ -420,7 +462,7 @@ export default function AdminPage() {
         <div
           className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-4"
           style={{ background: 'rgba(14,12,26,0.85)', backdropFilter: 'blur(6px)' }}
-          onClick={(e) => { if (e.target === e.currentTarget) setShowProdForm(false) }}
+          onClick={(e) => { if (e.target === e.currentTarget) closeProdForm() }}
         >
           <div
             className="w-full max-w-lg rounded-2xl overflow-y-auto"
@@ -431,7 +473,7 @@ export default function AdminPage() {
               <h2 className="font-display text-lg" style={{ fontFamily: "'Playfair Display', serif" }}>
                 {editingProd ? 'Modifier' : 'Ajouter un article'}
               </h2>
-              <button onClick={() => setShowProdForm(false)} style={{ color: 'var(--text-muted)' }}>
+              <button onClick={closeProdForm} style={{ color: 'var(--text-muted)' }}>
                 <X size={20} />
               </button>
             </div>

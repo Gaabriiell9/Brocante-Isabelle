@@ -1,18 +1,17 @@
 import { NextResponse } from 'next/server'
-
-const COOKIE_NAME = 'admin_session'
-const MAX_AGE = 8 * 60 * 60 // 8h
+import { COOKIE_NAME, MAX_AGE, createSessionToken, safeEqual } from '@/lib/session'
 
 export async function POST(req: Request) {
-  const { password } = await req.json()
+  const { password } = await req.json().catch(() => ({ password: '' }))
+  const expected = process.env.ADMIN_PASSWORD ?? ''
 
-  if (password !== process.env.ADMIN_PASSWORD) {
+  if (!expected || typeof password !== 'string' || !safeEqual(password, expected)) {
     await new Promise((r) => setTimeout(r, 400))
     return NextResponse.json({ ok: false }, { status: 401 })
   }
 
   const response = NextResponse.json({ ok: true })
-  response.cookies.set(COOKIE_NAME, 'authenticated', {
+  response.cookies.set(COOKIE_NAME, createSessionToken(), {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     maxAge: MAX_AGE,
