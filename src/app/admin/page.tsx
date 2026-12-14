@@ -12,10 +12,35 @@ import {
 type Tab = 'products' | 'categories'
 
 /* ─── Upload helper ─────────────────────────────── */
+// Les photos de téléphone font souvent 4 à 15 Mo : on les réduit à 1600 px en WebP
+// (environ 200 à 400 Ko) avant l'envoi, pour ne pas saturer le stockage Supabase.
+async function compressImage(file: File): Promise<File> {
+  const { default: imageCompression } = await import('browser-image-compression')
+  return imageCompression(file, {
+    maxSizeMB: 0.4,
+    maxWidthOrHeight: 1600,
+    fileType: 'image/webp',
+    initialQuality: 0.8,
+    useWebWorker: true,
+  })
+}
+
 async function uploadImage(file: File): Promise<string> {
-  const ext = file.name.split('.').pop()
+  let toUpload: File = file
+  let ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
+  try {
+    toUpload = await compressImage(file)
+    ext = 'webp'
+  } catch {
+    // Format que le navigateur ne sait pas lire (ex. HEIC sur Android/PC) : on garde l'original
+    if (file.size > 5 * 1024 * 1024) {
+      throw new Error(`« ${file.name} » est trop lourde et n'a pas pu être compressée. Essaie avec une photo au format JPEG.`)
+    }
+  }
   const path = `products/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
-  const { error } = await supabase.storage.from('vide-dressing').upload(path, file, { upsert: false })
+  const { error } = await supabase.storage
+    .from('vide-dressing')
+    .upload(path, toUpload, { upsert: false, contentType: toUpload.type || undefined })
   if (error) throw error
   const { data } = supabase.storage.from('vide-dressing').getPublicUrl(path)
   return data.publicUrl
