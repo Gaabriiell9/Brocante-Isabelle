@@ -31,15 +31,9 @@ Cela crée :
 3. ✅ Cocher **Public bucket**
 4. Créer
 
-Ajouter une policy pour l'upload public (ou utiliser le service role côté admin) :
+Aucune policy d'écriture n'est nécessaire (ni sur le bucket, ni sur les tables) : l'admin passe par les routes API `/api/admin/*`, qui vérifient la session et utilisent la clé `service_role` côté serveur. Les tables gardent seulement la lecture publique.
 
-```sql
--- Permettre upload depuis n'importe qui (si tu veux simplifier)
-create policy "Public upload" on storage.objects
-  for insert with check (bucket_id = 'vide-dressing');
-
--- Ou, restreindre avec une policy basée sur le service role uniquement
-```
+Limite conseillée sur le bucket : 5 Mo par fichier (les photos sont compressées en WebP 1600 px dans le navigateur avant l'envoi).
 
 ---
 
@@ -51,11 +45,10 @@ Copier `.env.local.example` en `.env.local` et remplir :
 NEXT_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJxxxx
 SUPABASE_SERVICE_ROLE_KEY=eyJxxxx
-NEXT_PUBLIC_ADMIN_PASSWORD=ton_mot_de_passe_admin
+ADMIN_PASSWORD=ton_mot_de_passe_admin
 ```
 
-> ⚠️ `NEXT_PUBLIC_ADMIN_PASSWORD` sera visible dans le bundle client.
-> Pour plus de sécurité en prod, utiliser un vrai système d'auth (NextAuth ou Supabase Auth).
+> `ADMIN_PASSWORD` et `SUPABASE_SERVICE_ROLE_KEY` restent côté serveur. Changer `ADMIN_PASSWORD` déconnecte toutes les sessions admin.
 
 ---
 
